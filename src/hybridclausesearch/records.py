@@ -29,7 +29,10 @@ def build_records(snapshot: CorpusSnapshot) -> tuple[ClauseRecord, ...]:
     documents = {item["document_id"]: item for item in families["documents"]}
     versions = {item["document_version_id"]: item for item in families["document_versions"]}
     provisions = {item["provision_id"]: item for item in families["provisions"]}
-    texts = {item["provision_id"]: item["text"] for item in families["provision_versions"]}
+    texts = {
+        (item["provision_id"], item["document_version_id"]): item["text"]
+        for item in families["provision_versions"]
+    }
     evidence = {item["source_artifact_id"]: item["text"] for item in families["source_evidence"]}
     records = []
     for item in families["provision_versions"]:
@@ -44,7 +47,9 @@ def build_records(snapshot: CorpusSnapshot) -> tuple[ClauseRecord, ...]:
                 raise ValueError("cyclic provision hierarchy")
             seen.add(parent)
             ancestor = provisions[parent]
-            context.append(ancestor["label"] + " " + texts.get(parent, ""))
+            context.append(
+                ancestor["label"] + " " + texts.get((parent, item["document_version_id"]), "")
+            )
             parent = ancestor.get("parent_provision_id")
         anchor = item["source_anchor"]
         citation = Citation(

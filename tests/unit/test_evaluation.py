@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+from tests.unit.snapshot_fixture import make_snapshot
+
 from hybridclausesearch.bm25 import BM25Index
 from hybridclausesearch.contracts import SearchRequest
 from hybridclausesearch.evaluation import RelevanceJudgment, ReviewedQuery, evaluate
 from hybridclausesearch.snapshot import load_snapshot
-from tests.unit.snapshot_fixture import make_snapshot
 
 
 def test_metrics_include_zero_hit_query(tmp_path: Path) -> None:

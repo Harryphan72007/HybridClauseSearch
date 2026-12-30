@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests.unit.snapshot_fixture import make_snapshot
 
 from hybridclausesearch.snapshot import SnapshotError, load_snapshot
-from tests.unit.snapshot_fixture import make_snapshot
 
 
 def test_snapshot_requires_trusted_checksum_and_explicit_development_mode(tmp_path: Path) -> None:

@@ -46,6 +46,8 @@ class Citation(Contract):
     def valid_offsets(self) -> Citation:
         if self.end_offset <= self.start_offset:
             raise ValueError("citation end must follow start")
+        if self.end_offset - self.start_offset != len(self.text):
+            raise ValueError("citation offsets must match its Unicode text length")
         return self
 
 

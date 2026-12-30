@@ -72,13 +72,15 @@ def _path(root: Path, relative: str) -> Path:
     ):
         raise SnapshotError(f"unsafe snapshot path: {relative}")
     target = root.joinpath(*posix.parts)
-    if not target.resolve().is_relative_to(root.resolve()) or target.is_symlink():
+    if not target.resolve().is_relative_to(root.resolve()) or any(
+        path.is_symlink() for path in (target, *target.parents) if path.is_relative_to(root)
+    ):
         raise SnapshotError(f"snapshot path escapes root: {relative}")
     return target
 
 
-def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+def _json_lines(data: bytes) -> tuple[dict[str, Any], ...]:
+    return tuple(json.loads(line) for line in data.splitlines() if line.strip())
 
 
 def load_snapshot(
@@ -103,6 +105,9 @@ def load_snapshot(
         entries = {entry.relative_path: entry for entry in manifest.entries}
         if len(entries) != len(manifest.entries) or list(entries) != sorted(entries):
             raise SnapshotError("manifest paths must be unique and sorted")
+        inventory = {f"records/{filename}" for filename, _, _ in _FILES.values()}
+        record_bytes: dict[str, bytes] = {}
+        artifact_sizes: dict[str, int] = {}
         for entry in manifest.entries:
             path = _path(root, entry.relative_path)
             data = path.read_bytes()
@@ -111,36 +116,35 @@ def load_snapshot(
             if entry.relative_path.startswith("records/"):
                 if len([line for line in data.splitlines() if line.strip()]) != entry.record_count:
                     raise SnapshotError(f"record count mismatch: {entry.relative_path}")
-            elif entry.record_count != 1:
-                raise SnapshotError(f"artifact count mismatch: {entry.relative_path}")
+                if entry.relative_path not in inventory:
+                    raise SnapshotError(f"unexpected record file: {entry.relative_path}")
+                record_bytes[entry.relative_path] = data
+            elif entry.record_count != 1 or entry.record_type != "source_artifact":
+                raise SnapshotError(f"artifact inventory mismatch: {entry.relative_path}")
+            else:
+                artifact_sizes[entry.relative_path] = len(data)
         records: dict[str, tuple[dict[str, Any], ...]] = {}
         for family, (filename, kind, key) in _FILES.items():
             relative = f"records/{filename}"
             if relative not in entries or entries[relative].record_type != kind:
                 raise SnapshotError(f"missing or mistyped record file: {relative}")
-            items = tuple(
-                json.loads(line)
-                for line in _path(root, relative).read_text(encoding="utf-8").splitlines()
-                if line.strip()
-            )
+            items = _json_lines(record_bytes[relative])
             ids = [item[key] for item in items]
             if ids != sorted(set(ids)) or any(
                 item.get("schema_version") != "1.0.0" for item in items
             ):
                 raise SnapshotError(f"invalid IDs or schema version: {relative}")
             records[family] = items
-        evidence_path = _path(root, "records/source_evidence.jsonl")
-        if _sha(evidence_path.read_bytes()) != manifest.source_evidence_sha256:
+        evidence_bytes = _path(root, "records/source_evidence.jsonl").read_bytes()
+        if _sha(evidence_bytes) != manifest.source_evidence_sha256:
             raise SnapshotError("source evidence checksum mismatch")
-        records["source_evidence"] = tuple(
-            json.loads(line)
-            for line in evidence_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        )
-        readiness_path = _path(root, "g1_readiness.json")
-        if _sha(readiness_path.read_bytes()) != manifest.readiness_sha256:
+        records["source_evidence"] = _json_lines(evidence_bytes)
+        readiness_bytes = _path(root, "g1_readiness.json").read_bytes()
+        if _sha(readiness_bytes) != manifest.readiness_sha256:
             raise SnapshotError("readiness checksum mismatch")
-        readiness = _read_json(readiness_path)
+        readiness = json.loads(readiness_bytes)
+        if type(readiness["ready"]) is not bool:
+            raise SnapshotError("readiness flag must be boolean")
         if manifest.source_review_sha256 is not None:
             if (
                 _sha(_path(root, "source_review.json").read_bytes())
@@ -164,12 +168,16 @@ def load_snapshot(
         evidence = {item["source_artifact_id"]: item["text"] for item in records["source_evidence"]}
         if len(evidence) != len(records["source_evidence"]):
             raise SnapshotError("duplicate source evidence")
+        if len(artifact_sizes) != len(artifacts):
+            raise SnapshotError("source artifact inventory mismatch")
+        if set(evidence) != set(artifacts):
+            raise SnapshotError("source evidence inventory mismatch")
         for artifact in artifacts.values():
             artifact_path = artifact["storage_path"]
             if (
-                artifact_path not in entries
+                artifact_path not in artifact_sizes
                 or entries[artifact_path].sha256 != artifact["sha256"]
-                or artifact["byte_length"] != _path(root, artifact_path).stat().st_size
+                or artifact["byte_length"] != artifact_sizes[artifact_path]
             ):
                 raise SnapshotError("source artifact inventory mismatch")
         for item in records["provision_versions"]:
@@ -189,20 +197,23 @@ def load_snapshot(
             raise SnapshotError(
                 "G1 source review is pending; use development mode for synthetic fixtures"
             )
-        if require_ready:
+        if readiness["ready"]:
             try:
                 validate_snapshot = importlib.import_module(
                     "vietlegalcorpus.snapshot"
                 ).validate_snapshot
             except ImportError as exc:
                 raise SnapshotError(
-                    "VietLegalCorpus is required for full production schema, quality and review validation"
+                    "VietLegalCorpus is required for full production schema, "
+                    "quality and review validation"
                 ) from exc
-            validate_snapshot(root, expected_sha256=expected_sha256)
+            validation = validate_snapshot(root, expected_sha256=expected_sha256)
+            if not validation.readiness.ready:
+                raise SnapshotError("snapshot does not pass authoritative source review validation")
         return CorpusSnapshot(
-            digest, manifest.corpus_id, manifest.review_date, bool(readiness["ready"]), records
+            digest, manifest.corpus_id, manifest.review_date, readiness["ready"], records
         )
-    except (OSError, KeyError, TypeError, ValueError, ValidationError) as exc:
+    except (OSError, KeyError, TypeError, AttributeError, ValueError, ValidationError) as exc:
         if isinstance(exc, SnapshotError):
             raise
         raise SnapshotError(f"invalid CorpusSnapshot: {exc}") from exc

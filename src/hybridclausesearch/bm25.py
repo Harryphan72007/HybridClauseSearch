@@ -30,7 +30,7 @@ class BM25Index:
     def search(self, request: SearchRequest) -> tuple[SearchResult, ...]:
         if request.snapshot_sha256 != self.snapshot.digest:
             raise ValueError("request snapshot checksum does not match the index")
-        query = set(tokenize(request.query))
+        query = sorted(set(tokenize(request.query)))
         if not query:
             return ()
         hits = []
@@ -38,7 +38,13 @@ class BM25Index:
         for record, counts in zip(self.records, self.counts, strict=True):
             version = self.versions[record.citation.document_version_id]
             document = self.documents[record.citation.document_id]
-            eligibility, reasons = assess(version, document, request, self.relations)
+            eligibility, reasons = assess(
+                version,
+                document,
+                request,
+                self.relations,
+                provision_version_id=record.citation.provision_version_id,
+            )
             if eligibility == Eligibility.INELIGIBLE or (
                 eligibility == Eligibility.UNKNOWN and not request.include_unknown
             ):

@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.unit.snapshot_fixture import make_snapshot
 from typer.testing import CliRunner
 
 from hybridclausesearch.cli import app
-from tests.unit.snapshot_fixture import make_snapshot
 
 
 def test_cli_indexes_and_searches_synthetic_snapshot(tmp_path: Path) -> None:
