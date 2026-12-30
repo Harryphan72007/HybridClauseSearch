@@ -23,10 +23,21 @@ def test_doctor_runs_and_reports_environment() -> None:
     assert "hybridclausesearch" in result.stdout
 
 
-def test_writable_check_preserves_existing_probe_file(tmp_path: Path) -> None:
-    probe = tmp_path / ".write_probe"
-    probe.write_text("keep me", encoding="utf-8")
-
+def test_writability_probe_preserves_legacy_file_and_cleans_up(tmp_path: Path) -> None:
+    existing = tmp_path / ".write_probe"
+    existing.write_bytes(b"user data")
     assert _check_writable(tmp_path)
-    assert probe.read_text(encoding="utf-8") == "keep me"
-    assert list(tmp_path.iterdir()) == [probe]
+    assert existing.read_bytes() == b"user data"
+    assert list(tmp_path.iterdir()) == [existing]
+    assert not _check_writable(existing)
+
+
+def test_doctor_reports_unwritable_location(tmp_path: Path, monkeypatch) -> None:
+    blocked = tmp_path / "blocked"
+    blocked.write_text("keep", encoding="utf-8")
+    monkeypatch.setenv("HCS_DATA_DIR", str(blocked))
+    monkeypatch.setenv("HCS_OUT_DIR", str(tmp_path / "out"))
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 0
+    assert "NOT writable" in result.stdout
+    assert blocked.read_text(encoding="utf-8") == "keep"
